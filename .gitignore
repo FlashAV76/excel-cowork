@@ -1,0 +1,19 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+Debug
+Release
+
+# Installer / package output
+install/Output/
+
+# User / IDE
+.vs/
+*.user
+*.suo
+
+# Local tooling
+cloc-*.exe
+
+# Local agent/scratch workspace
+.superpowers/

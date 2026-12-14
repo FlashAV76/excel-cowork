@@ -1,0 +1,13 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui">
+  <ribbon>
+    <tabs>
+      <tab id="tabAI" label="Excel Cowork">
+        <group id="groupAITools" label="AI Tools">
+          <button id="btnToggleAI" label="Cowork" size="large"
+                  onAction="OnToggleChat" imageMso="HappyHour"/>
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+</customUI>

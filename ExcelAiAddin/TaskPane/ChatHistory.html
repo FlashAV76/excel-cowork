@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%;
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    background: #f5f5f5;
+    color: #222;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  #messages {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px;
+    scroll-behavior: smooth;
+  }
+
+  /* Live agent-status bar: colored dot (green=idle, orange pulsing=busy, red=error)
+     + text reflecting what the agent is doing (Ready/Thinking/Running tool/...). */
+  .status-bar {
+    padding: 2px 12px;
+    background: #f0f0f0;
+    font-size: 11px;
+    color: #666;
+    border-top: 1px solid #ddd;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+  }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #4caf50; flex: 0 0 8px; }
+  .status-dot.busy { background: #ff9800; animation: pulse 1s infinite; }
+  .status-dot.error { background: #e53935; }
+  .status-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .msg {
+    margin-bottom: 14px;
+    animation: fadeIn 0.25s ease;
+  }
+  .msg-user { text-align: right; }
+  .msg-user .bubble {
+    background: #2b7de9;
+    color: #fff;
+    display: inline-block;
+    padding: 8px 14px;
+    border-radius: 14px 14px 4px 14px;
+    max-width: 82%;
+    text-align: left;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    line-height: 1.45;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.12);
+  }
+  .msg-assistant { text-align: left; }
+  .msg-assistant .bubble {
+    background: #fff;
+    color: #222;
+    display: inline-block;
+    padding: 10px 14px;
+    border-radius: 14px 14px 14px 4px;
+    max-width: 96%;
+    text-align: left;
+    word-wrap: break-word;
+    line-height: 1.55;
+    border: 1px solid #e4e4e4;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+  .msg-system { text-align: center; }
+  .msg-system .bubble {
+    background: transparent;
+    color: #777;
+    font-size: 12px;
+    font-style: italic;
+    display: inline-block;
+    padding: 2px 10px;
+    max-width: 95%;
+  }
+  .msg-success .bubble, .msg-error .bubble, .msg-warning .bubble,
+  .msg-permission .bubble {
+    display: block;
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 1.5;
+    word-wrap: break-word;
+  }
+  .msg-success .bubble { background: #e8f5e9; color: #1b5e20; border: 1px solid #c8e6c9; }
+  .msg-error .bubble { background: #ffebee; color: #b71c1c; border: 1px solid #ffcdd2; }
+  .msg-warning .bubble { background: #fff8e1; color: #e65100; border: 1px solid #ffecb3; }
+  .msg-permission .bubble { background: #fff3e0; color: #bf360c; border: 1px solid #ffe0b2; }
+  .bubble code {
+    background: #f0f0f0;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 0.9em;
+    color: #c7254e;
+  }
+  .bubble pre {
+    background: #282c34;
+    color: #e6e6e6;
+    padding: 12px;
+    border-radius: 8px;
+    overflow-x: auto;
+    margin: 8px 0;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+  .bubble pre code { background: transparent; color: inherit; padding: 0; font-size: 0.85em; }
+  .bubble a { color: #2b7de9; }
+  .attach-img {
+    display: block;
+    max-width: 100%;
+    max-height: 220px;
+    margin-top: 8px;
+    border-radius: 8px;
+    cursor: zoom-in;
+    border: 1px solid rgba(0,0,0,0.12);
+  }
+
+  .thinking, .progress {
+    border: 1px solid #e4e4e4;
+    background: #fafafa;
+    border-radius: 8px;
+    margin-bottom: 10px;
+    overflow: hidden;
+    font-size: 12px;
+  }
+  .thinking-head, .progress-head {
+    color: #888;
+    font-style: italic;
+    padding: 6px 12px;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .thinking-head:hover, .progress-head:hover { background: #f0f0f0; }
+  .thinking-detail {
+    color: #666;
+    font-size: 11.5px;
+    padding: 0 12px 8px 12px;
+    max-height: 200px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+  .progress-detail {
+    color: #555;
+    font-size: 11.5px;
+    padding: 0 12px 8px 12px;
+    max-height: 260px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+  .thinking.collapsed .thinking-detail, .progress.collapsed .progress-detail { display: none; }
+  .thinking-tag, .progress-tag {
+    display: inline-block;
+    font-size: 10px;
+    font-style: normal;
+    padding: 0 6px;
+    border-radius: 8px;
+    color: #fff;
+    line-height: 16px;
+  }
+  .thinking-tag { background: #f57f17; }
+  .tag-tool { background: #7b1fa2; }
+  .tag-diff { background: #2e7d32; }
+  .tag-error { background: #c62828; }
+  .tag-permission { background: #ef6c00; }
+  .tag-status { background: #546e7a; }
+
+  .caret { display: inline-block; width: 8px; height: 14px; background: #2b7de9;
+    vertical-align: text-bottom; animation: blink 1s step-end infinite; margin-left: 2px; }
+  @keyframes blink { 50% { opacity: 0; } }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* Todo list rendered for opencode's todowrite tool and claude's Task tools.
+     Checked = completed/cancelled, indeterminate dot = in_progress. */
+  .todo-list {
+    border: 1px solid #e0e0e0;
+    background: #fafafa;
+    border-radius: 8px;
+    margin: 4px 0 8px 0;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  .todo-list .todo-head { color: #888; font-style: italic; margin-bottom: 6px; }
+  .todo-item { display: flex; align-items: flex-start; gap: 6px; padding: 2px 0; }
+  .todo-item .todo-check {
+    width: 13px; height: 13px; border: 1px solid #999; border-radius: 3px;
+    flex: 0 0 13px; margin-top: 2px; position: relative; background: #fff;
+  }
+  .todo-item .todo-check.done { background: #4caf50; border-color: #4caf50; }
+  .todo-item .todo-check.done::after {
+    content: ""; position: absolute; left: 3px; top: 1px;
+    width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg);
+  }
+  .todo-item .todo-check.progress { background: #fff; border-color: #4caf50; }
+  .todo-item .todo-check.progress::after {
+    content: ""; position: absolute; left: 4px; top: 4px;
+    width: 3px; height: 3px; border-radius: 50%; background: #4caf50;
+  }
+  .todo-item .todo-text { flex: 1; min-width: 0; word-wrap: break-word; }
+  .todo-item .todo-text.done { text-decoration: line-through; color: #999; }
+
+  /* Compact tool-use chip (claude tool_use content items). A green dot marks a
+     finished tool, an orange pulsing dot marks a running one. */
+  .tool-use {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #f7f7f7;
+    border: 1px solid #e6e6e6;
+    border-radius: 6px;
+    margin: 2px 0 2px 12px;
+    padding: 3px 10px;
+    font-size: 12px;
+    color: #555;
+    max-width: 100%;
+  }
+  .tool-use .tu-name { font-weight: 600; color: #333; flex: none; }
+  .tool-use .tu-title { color: #888; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-use .tu-args { color: #999; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-use .tu-dot { width: 7px; height: 7px; border-radius: 50%; background: #4caf50; flex: 0 0 7px; }
+  .tool-use .tu-dot.running { background: #ff9800; animation: pulse 1s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+
+  #scrollBtn {
+    display: none;
+    position: fixed;
+    bottom: 14px;
+    right: 18px;
+    background: #2b7de9;
+    color: #fff;
+    border: none;
+    border-radius: 50%;
+    width: 34px;
+    height: 34px;
+    cursor: pointer;
+    font-size: 17px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.25);
+    z-index: 100;
+  }
+  #scrollBtn:hover { background: #1f66c4; }
+
+  #overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.55);
+    z-index: 200;
+    align-items: center;
+    justify-content: center;
+  }
+  #overlay.show { display: flex; }
+  .ov-panel {
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.35);
+    max-width: 92%;
+    max-height: 90%;
+    overflow: auto;
+    padding: 16px;
+  }
+  .ov-title { font-size: 15px; font-weight: 600; color: #333; margin-bottom: 8px; }
+  .ov-body { font-size: 12.5px; color: #555; line-height: 1.5; white-space: pre-wrap; word-wrap: break-word; }
+  .ov-actions { margin-top: 14px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  .ov-btn {
+    border: 1px solid #ccc;
+    background: #f5f5f5;
+    border-radius: 6px;
+    padding: 6px 16px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .ov-btn:hover { background: #ececec; }
+  .ov-btn.primary { background: #2b7de9; color: #fff; border-color: #2b7de9; }
+  .ov-btn.primary:hover { background: #1f66c4; }
+  .ov-btn.danger { background: #ffebee; color: #b71c1c; border-color: #ffcdd2; }
+  .ov-img { max-width: 100%; max-height: 75vh; border-radius: 8px; display: block; }
+
+  /* Question dialog (opencode "question" tool) */
+  #questionPanel { width: 92%; max-width: 520px; }
+  .question-block {
+    margin-bottom: 12px;
+    padding: 10px;
+    background: #fafafa;
+    border: 1px solid #eee;
+    border-radius: 8px;
+  }
+  .question-block:last-child { margin-bottom: 0; }
+  .question-head { font-size: 13px; font-weight: 600; color: #333; margin-bottom: 4px; }
+  .question-text {
+    font-size: 12.5px;
+    color: #444;
+    line-height: 1.5;
+    margin-bottom: 8px;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+  .question-opt {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: #333;
+    padding: 2px 0;
+    cursor: pointer;
+  }
+  .question-opt input { margin: 0; flex: none; }
+  .question-opt-desc { font-size: 11px; color: #888; margin: 0 0 4px 22px; line-height: 1.4; }
+  .question-custom {
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+    min-height: 52px;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    padding: 6px;
+    font-size: 12.5px;
+    font-family: inherit;
+    resize: vertical;
+  }
+
+  /* Markdown-rendered assistant content. White-space is normal so markdown
+     block elements stack naturally; spacing comes from the generated tags. */
+  .msg-assistant .bubble.md { white-space: normal; line-height: 1.6; }
+  .md p { margin: 4px 0; }
+  .md h1,.md h2,.md h3,.md h4,.md h5,.md h6 { margin: 8px 0 4px; font-weight: 600; line-height: 1.3; }
+  .md h1 { font-size: 1.4em; }
+  .md h2 { font-size: 1.3em; }
+  .md h3 { font-size: 1.15em; }
+  .md h4 { font-size: 1.05em; }
+  .md ul,.md ol { margin: 4px 0; padding-left: 24px; }
+  .md li { margin: 2px 0; }
+  .md blockquote { border-left: 3px solid #ccc; margin: 6px 0; padding: 2px 12px; color: #555; background: #fafafa; }
+  .md pre { background: #f5f5f5; padding: 10px; border-radius: 6px; overflow-x: auto; margin: 6px 0; border: 1px solid #ddd; }
+  .md pre code { background: transparent; color: #24292e; padding: 0; font-size: 12px; font-family: 'Consolas', 'Courier New', monospace; }
+  .md code { background: #f0f0f0; padding: 1px 5px; border-radius: 3px; font-size: 0.9em; color: #c7254e; }
+  .md table { border-collapse: collapse; margin: 6px 0; width: 100%; }
+  .md th,.md td { border: 1px solid #ccc; padding: 4px 8px; text-align: left; }
+  .md th { background: #f0f0f0; }
+  .md a { color: #2b7de9; text-decoration: underline; }
+  .md img { max-width: 100%; border-radius: 4px; }
+  .md hr { border: none; border-top: 1px solid #ddd; margin: 8px 0; }
+</style>
+<!-- CDN libraries for Markdown rendering: marked renders GitHub-flavoured
+     markdown (tables, lists, code fences, blockquotes); DOMPurify strips any
+     raw HTML the model might emit so the chat stays safe; highlight.js adds
+     syntax colours to code blocks (vbnet/vbscript for VBA-heavy answers). -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/vbnet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/languages/vbscript.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+</head>
+<body>
+<div id="messages"></div>
+<div class="status-bar"><span class="status-dot" id="statusDot"></span><span class="status-text" id="statusBar">Ready</span></div>
+<button id="scrollBtn" onclick="scrollToBottom()" title="Scroll to bottom">↓</button>
+
+<div id="overlay">
+  <div class="ov-panel" id="permPanel" style="display:none; max-width:420px;">
+    <div class="ov-title">Permission Required</div>
+    <div class="ov-body" id="permText"></div>
+    <div class="ov-actions">
+      <button class="ov-btn primary" onclick="postMsg({type:'permission',value:'once'})">允许一次</button>
+      <button class="ov-btn danger" onclick="postMsg({type:'permission',value:'reject'})">拒绝</button>
+      <button class="ov-btn" onclick="postMsg({type:'permission',value:'always'})">总是允许</button>
+    </div>
+  </div>
+  <div class="ov-panel" id="imgPanel" style="display:none;">
+    <img class="ov-img" id="ovImg" src="" alt="">
+    <div class="ov-actions">
+      <button class="ov-btn" onclick="hideImage()">✕ Close</button>
+    </div>
+  </div>
+  <div class="ov-panel" id="questionPanel" style="display:none;">
+    <div class="ov-title" id="questionTitle">Question</div>
+    <div id="questionList"></div>
+    <div class="ov-actions">
+      <button class="ov-btn primary" onclick="submitQuestion()">OK</button>
+      <button class="ov-btn danger" onclick="cancelQuestion()">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script>
+var msgCount = 0;
+var autoScroll = true;
+var msgDiv = document.getElementById('messages');
+var streamingMsgId = '';
+var streamingKind = '';
+
+msgDiv.addEventListener('scroll', function() {
+  var threshold = 50;
+  autoScroll = (msgDiv.scrollHeight - msgDiv.scrollTop - msgDiv.clientHeight) < threshold;
+  var btn = document.getElementById('scrollBtn');
+  btn.style.display = autoScroll ? 'none' : 'block';
+});
+
+function scrollToBottom() {
+  msgDiv.scrollTop = msgDiv.scrollHeight;
+}
+
+function escapeHTML(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// Render GitHub-flavoured markdown with marked, then sanitize the output
+// with DOMPurify so raw HTML from the model cannot break the page. Falls
+// back to the escaped plain-text view if marked/DOMPurify failed to load.
+function renderMD(text) {
+  if (!text) return '';
+  if (window.marked && window.DOMPurify) {
+    try {
+      var md = marked.parse(text, { gfm: true, breaks: true });
+      return DOMPurify.sanitize(md);
+    } catch (e) { }
+  }
+  return escapeHTML(text);
+}
+
+// Highlight <pre><code> blocks produced by marked. The language is the
+// class set by marked (language-xxx); highlight.js applies vbnet/vbscript/
+// js/etc. highlighting.
+function highlightMarkdownIn(root) {
+  try {
+    if (!root || !window.hljs) return;
+    root.querySelectorAll('pre code').forEach(function(el) {
+      var cls = el.className || '';
+      var m = cls.match(/language-([\w-]+)/);
+      var lang = m ? m[1] : null;
+      if (lang && !hljs.getLanguage(lang)) lang = null;
+      if (lang) { try { hljs.highlightElement(el); } catch(e) { } }
+    });
+  } catch(e) { }
+}
+
+// role: user|assistant|system|success|error|warning|permission
+// isDelta: update the last streaming assistant bubble with a full snapshot
+// (opencode sends the full accumulated part text on each event; the final
+// response replaces the streamed content so nothing is duplicated).
+function addMessage(role, content, isDelta, images, extraClass) {
+  if (isDelta && streamingMsgId && streamingKind === role) {
+    var el = document.getElementById(streamingMsgId);
+    if (el) {
+      var bubble = el.querySelector('.bubble');
+      if (bubble) {
+        bubble._raw = content || '';
+        bubble.innerHTML = renderMD(bubble._raw);
+        highlightMarkdownIn(bubble);
+        appendCaret(bubble);
+      }
+      if (autoScroll) scrollToBottom();
+      return streamingMsgId;
+    }
+    // Streaming bubble was removed; fall through and create a fresh one so the
+    // content is never silently dropped.
+    streamingMsgId = '';
+  }
+
+  var div = document.createElement('div');
+  var cls = 'msg msg-' + role;
+  if (extraClass) cls += ' ' + extraClass;
+  div.className = cls;
+  msgCount++;
+  div.id = 'msg-' + msgCount;
+  var bubble = document.createElement('div');
+  bubble.className = 'bubble' + (role === 'assistant' ? ' md' : '');
+  bubble._raw = content || '';
+  bubble.innerHTML = renderMD(bubble._raw);
+  highlightMarkdownIn(bubble);
+  if (isDelta) appendCaret(bubble);
+  if (images && images.length) {
+    for (var i = 0; i < images.length; i++) {
+      var img = document.createElement('img');
+      img.src = images[i];
+      img.className = 'attach-img';
+      img.addEventListener('click', function() { window.open(this.src, '_blank'); });
+      bubble.appendChild(img);
+    }
+  }
+  div.appendChild(bubble);
+  msgDiv.appendChild(div);
+  streamingMsgId = (role === 'assistant' && isDelta) ? div.id : '';
+  streamingKind = role;
+  // Status bubbles (system/success/error/warning/permission) must always be
+  // visible: force-scroll even if the user has scrolled up, so button feedback
+  // is never hidden at the bottom.
+  var isStatus = role === 'system' || role === 'success' || role === 'error' ||
+                 role === 'warning' || role === 'permission';
+  if (isStatus || autoScroll) scrollToBottom();
+  return div.id;
+}
+
+function appendCaret(bubble) {
+  var c = bubble.querySelector('.caret');
+  if (c) c.remove();
+  var caret = document.createElement('span');
+  caret.className = 'caret';
+  bubble.appendChild(caret);
+}
+
+// Removes every blinking streaming caret once the turn is complete.
+function stopCaret() {
+  var c = document.querySelectorAll('.caret');
+  for (var i = 0; i < c.length; i++) c[i].remove();
+}
+
+// Render a todos array (opencode todowrite tool / claude Task tools) as a
+// checkbox-list bubble. Todos is a JSON array of
+// {content,status:pending|in_progress|completed|cancelled,priority}.
+function renderTodos(todos) {
+  var wrap = document.createElement('div');
+  wrap.className = 'todo-list';
+  var head = document.createElement('div');
+  head.className = 'todo-head';
+  var done = 0;
+  for (var i = 0; i < todos.length; i++)
+    if (todos[i].status === 'completed') done++;
+  head.textContent = 'Tasks: ' + done + '/' + todos.length;
+  wrap.appendChild(head);
+  for (var i = 0; i < todos.length; i++) {
+    var t = todos[i];
+    var row = document.createElement('div');
+    row.className = 'todo-item';
+    var box = document.createElement('span');
+    box.className = 'todo-check';
+    if (t.status === 'completed' || t.status === 'cancelled') box.className += ' done';
+    else if (t.status === 'in_progress') box.className += ' progress';
+    row.appendChild(box);
+    var txt = document.createElement('span');
+    txt.className = 'todo-text';
+    if (t.status === 'completed' || t.status === 'cancelled') txt.className += ' done';
+    txt.textContent = t.content;
+    row.appendChild(txt);
+    wrap.appendChild(row);
+  }
+  return wrap;
+}
+
+// Replaces the existing todo bubble so the list stays in sync with the latest
+// snapshot (opencode replaces, not merges).
+function appendTodos(todosJson) {
+  try {
+    var todos = JSON.parse(todosJson);
+    var old = document.getElementById('todo-bubble');
+    if (old) old.remove();
+    var div = document.createElement('div');
+    div.id = 'todo-bubble';
+    div.className = 'msg msg-assistant';
+    var bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.appendChild(renderTodos(todos));
+    div.appendChild(bubble);
+    msgDiv.appendChild(div);
+    // A todo update ends the current streaming assistant bubble so subsequent
+    // text starts a fresh bubble below it.
+    streamingMsgId = '';
+    streamingKind = '';
+    if (autoScroll) scrollToBottom();
+  } catch (e) { }
+}
+
+// Render a compact tool-use chip. desc is "name|status|title|key=value;..."
+// Split on '|' and build a small row: tool name, optional file/path title, and
+// args. A green dot marks completed, an orange pulsing dot marks running.
+function appendToolUse(desc) {
+  try {
+    var parts = String(desc).split('|');
+    if (parts.length < 2) return;
+    var name = parts[0] || '';
+    var status = parts[1] || '';
+    var title = parts.length > 2 ? parts[2] : '';
+    var args = parts.length > 3 ? parts[3] : '';
+    var div = document.createElement('div');
+    div.className = 'msg msg-assistant';
+    var bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    var chip = document.createElement('div');
+    chip.className = 'tool-use';
+    var dot = document.createElement('span');
+    dot.className = 'tu-dot' + (status === 'running' || status === 'pending' ? ' running' : '');
+    chip.appendChild(dot);
+    var nm = document.createElement('span');
+    nm.className = 'tu-name';
+    nm.textContent = name;
+    chip.appendChild(nm);
+    if (title) {
+      var tt = document.createElement('span');
+      tt.className = 'tu-title';
+      tt.textContent = title;
+      chip.appendChild(tt);
+    }
+    if (args) {
+      var ar = document.createElement('span');
+      ar.className = 'tu-args';
+      ar.textContent = args;
+      chip.appendChild(ar);
+    }
+    bubble.appendChild(chip);
+    div.appendChild(bubble);
+    msgDiv.appendChild(div);
+    // A tool call ends the current streaming assistant bubble: subsequent text
+    // (e.g. the final conclusion) should start a fresh bubble BELOW the tools.
+    streamingMsgId = '';
+    streamingKind = '';
+    if (autoScroll) scrollToBottom();
+  } catch (e) { }
+}
+
+// isDelta=true append chunk; false replace with a full snapshot
+function appendThinking(text, isDelta, rid) {
+  var id = (rid && rid !== '') ? 'thinking-' + rid : 'thinking-line';
+  var line = document.getElementById(id);
+  if (!line) {
+    line = document.createElement('div');
+    line.id = id;
+    line.className = 'thinking';
+    var head = document.createElement('div');
+    head.className = 'thinking-head';
+    var tag = document.createElement('span');
+    tag.className = 'thinking-tag';
+    tag.textContent = 'THINK';
+    head.appendChild(tag);
+    var lbl = document.createElement('span');
+    lbl.textContent = 'Thinking...';
+    head.appendChild(lbl);
+    head.addEventListener('click', function() { line.classList.toggle('collapsed'); });
+    line.appendChild(head);
+    line._detail = document.createElement('div');
+    line._detail.className = 'thinking-detail';
+    line.appendChild(line._detail);
+    msgDiv.appendChild(line);
+  }
+  line._detail.textContent = isDelta
+    ? line._detail.textContent + (text || '')
+    : (text || '');
+  if (line.classList.contains('collapsed')) line.classList.remove('collapsed');
+  if (autoScroll) scrollToBottom();
+}
+
+function addProgress(type, text, details) {
+  var div = document.createElement('div');
+  div.className = 'progress';
+  var head = document.createElement('div');
+  head.className = 'progress-head';
+  var tag = document.createElement('span');
+  tag.className = 'progress-tag tag-' + (type || 'status');
+  tag.textContent = (type || 'status').toUpperCase();
+  head.appendChild(tag);
+  var lbl = document.createElement('span');
+  lbl.textContent = text || '';
+  head.appendChild(lbl);
+  head.addEventListener('click', function() { div.classList.toggle('collapsed'); });
+  div.appendChild(head);
+  if (details) {
+    var detail = document.createElement('div');
+    detail.className = 'progress-detail';
+    detail.textContent = details;
+    div.appendChild(detail);
+  } else {
+    div.classList.add('collapsed');
+  }
+  msgDiv.appendChild(div);
+  if (autoScroll) scrollToBottom();
+}
+
+function clearChat() {
+  msgDiv.innerHTML = '';
+  msgCount = 0;
+  streamingMsgId = '';
+  streamingKind = '';
+}
+
+function resetThinking() {
+  var l = document.getElementById('thinking-line');
+  if (l) {
+    l._detail.textContent = '';
+    if (l.classList.contains('collapsed')) l.classList.remove('collapsed');
+  }
+}
+
+// Live status bar. cls: "" (idle) | "busy" | "error". setStatus keeps the dot
+// class; setStatusFull sets both.
+function setStatus(t) {
+  var el = document.getElementById('statusBar');
+  if (el) el.textContent = t;
+  document.title = t;
+}
+function setStatusFull(t, cls) {
+  setStatus(t);
+  var d = document.getElementById('statusDot');
+  if (d) d.className = 'status-dot' + (cls ? ' ' + cls : '');
+}
+window.onerror = function(msg, src, line) {
+  var sb = document.getElementById('statusBar');
+  if (sb) sb.textContent = 'JSERR: ' + msg + ' @' + line;
+  return false;
+};
+
+function postMsg(obj) {
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.postMessage(obj);
+  }
+}
+
+function overlayVisible() {
+  return document.getElementById('permPanel').style.display !== 'none' ||
+         document.getElementById('imgPanel').style.display !== 'none' ||
+         document.getElementById('questionPanel').style.display !== 'none';
+}
+
+function refreshOverlay() {
+  document.getElementById('overlay').classList.toggle('show', overlayVisible());
+}
+
+function showPermission(text) {
+  document.getElementById('permText').textContent = text;
+  document.getElementById('permPanel').style.display = 'block';
+  document.getElementById('imgPanel').style.display = 'none';
+  document.getElementById('questionPanel').style.display = 'none';
+  refreshOverlay();
+}
+
+function hidePermission() {
+  document.getElementById('permPanel').style.display = 'none';
+  refreshOverlay();
+}
+
+function showImage(dataUri) {
+  document.getElementById('ovImg').src = dataUri;
+  document.getElementById('imgPanel').style.display = 'block';
+  document.getElementById('permPanel').style.display = 'none';
+  document.getElementById('questionPanel').style.display = 'none';
+  refreshOverlay();
+}
+
+function hideImage() {
+  document.getElementById('imgPanel').style.display = 'none';
+  document.getElementById('ovImg').src = '';
+  refreshOverlay();
+}
+
+// ---- Question dialog (opencode "question" tool) ----
+// json: stringified array of
+//   {header, question, multiple, custom, options:[{label, description}]}
+var _questionData = [];
+
+function showQuestions(json) {
+  try { _questionData = JSON.parse(json); } catch (e) { _questionData = []; }
+  if (!Array.isArray(_questionData)) _questionData = [];
+  var container = document.getElementById('questionList');
+  container.innerHTML = '';
+  for (var i = 0; i < _questionData.length; i++) {
+    var q = _questionData[i];
+    var block = document.createElement('div');
+    block.className = 'question-block';
+
+    var head = document.createElement('div');
+    head.className = 'question-head';
+    head.textContent = q.header || ('Question ' + (i + 1));
+    block.appendChild(head);
+
+    var body = document.createElement('div');
+    body.className = 'question-text';
+    body.textContent = q.question || '';
+    block.appendChild(body);
+
+    if (q.options && q.options.length) {
+      for (var j = 0; j < q.options.length; j++) {
+        var opt = q.options[j];
+        var label = document.createElement('label');
+        label.className = 'question-opt';
+        var input = document.createElement('input');
+        input.type = q.multiple ? 'checkbox' : 'radio';
+        input.name = 'q' + i;
+        input.value = opt.label || '';
+        label.appendChild(input);
+        var span = document.createElement('span');
+        span.textContent = opt.label || '';
+        label.appendChild(span);
+        block.appendChild(label);
+        if (opt.description) {
+          var desc = document.createElement('div');
+          desc.className = 'question-opt-desc';
+          desc.textContent = opt.description;
+          block.appendChild(desc);
+        }
+      }
+    }
+    if (q.custom) {
+      var ta = document.createElement('textarea');
+      ta.className = 'question-custom';
+      ta.placeholder = 'Type your own answer...';
+      ta.id = 'qCustom' + i;
+      block.appendChild(ta);
+    }
+    container.appendChild(block);
+  }
+  document.getElementById('permPanel').style.display = 'none';
+  document.getElementById('imgPanel').style.display = 'none';
+  document.getElementById('questionPanel').style.display = 'block';
+  refreshOverlay();
+}
+
+function submitQuestion() {
+  var answers = [];
+  for (var i = 0; i < _questionData.length; i++) {
+    var q = _questionData[i];
+    var list = [];
+    var ta = document.getElementById('qCustom' + i);
+    var customVal = ta ? ta.value.trim() : '';
+    var checked = document.querySelectorAll('input[name="q' + i + '"]:checked');
+    for (var k = 0; k < checked.length; k++) list.push(checked[k].value);
+    if (customVal) {
+      if (q.multiple) list.push(customVal);
+      else list = [customVal]; // a typed answer replaces any option selection
+    }
+    answers.push(list);
+  }
+  postMsg({ type: 'question', value: JSON.stringify(answers) });
+}
+
+function cancelQuestion() {
+  postMsg({ type: 'question', value: null });
+}
+
+function hideQuestion() {
+  document.getElementById('questionPanel').style.display = 'none';
+  refreshOverlay();
+}
+</script>
+</body>
+</html>
